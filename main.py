@@ -4,6 +4,13 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
+from prompts import system_prompt
+from functions.get_files_info import schema_get_files_info
+from functions.get_file_content import schema_get_file_content
+from functions.run_python import schema_run_python_file
+from functions.write_file_content import schema_write_file
+from functions.call_function import call_function
+
 load_dotenv()
 api_key = os.environ.get("GEMINI_API_KEY")
 client = genai.Client(api_key=api_key)
@@ -12,18 +19,39 @@ messages = [
     types.Content(role="user", parts=[types.Part(text=sys.argv[1])]),
 ]
 
+available_functions = types.Tool(
+    function_declarations=[
+        schema_get_files_info, schema_get_file_content, schema_run_python_file, schema_write_file
+    ]
+)
+
 def main():
     if len(sys.argv) > 1:
         response = client.models.generate_content(
             model='gemini-2.0-flash-001', 
-            contents=messages
+            contents=messages,
+            config=types.GenerateContentConfig(
+                tools=[available_functions], system_instruction=system_prompt),
         )
-        print(response.text)
 
-        if len(sys.argv) > 2 and sys.argv[2] == "--verbose":
-            print(
-                f"User prompt: {sys.argv[1]}\nPrompt tokens: {response.usage_metadata.prompt_token_count}\nResponse tokens: {response.usage_metadata.candidates_token_count}"
-            )
+        calls = getattr(response, "function_calls", [])
+        if calls:
+            for function_call_part in calls:
+                function_call_result = call_function(function_call_part, verbose = len(sys.argv) > 2 and sys.argv[2] == "--verbose")
+
+                try:
+                    fr = function_call_result.parts[0].function_response
+                except (AttributeError, IndexError):
+                    raise RuntimeError("Function call returned no function_response")
+
+                if fr is None or getattr(fr, "response", None) is None:
+                    raise RuntimeError("Function call missing response payload")
+            
+                if len(sys.argv) > 2 and sys.argv[2] == "--verbose":
+                    print(fr.response["result"])
+
+        else:
+            print(response.text)
 
     else:
         print("No prompt provided")
