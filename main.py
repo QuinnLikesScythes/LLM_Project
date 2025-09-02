@@ -16,42 +16,54 @@ api_key = os.environ.get("GEMINI_API_KEY")
 client = genai.Client(api_key=api_key)
 
 messages = [
-    types.Content(role="user", parts=[types.Part(text=sys.argv[1])]),
+    types.Content(
+        role="user",
+        parts=[types.Part(text=sys.argv[1])]
+        ),
 ]
 
 available_functions = types.Tool(
     function_declarations=[
-        schema_get_files_info, schema_get_file_content, schema_run_python_file, schema_write_file
+        schema_get_files_info,
+        schema_get_file_content,
+        schema_run_python_file,
+        schema_write_file
     ]
 )
 
 def main():
     if len(sys.argv) > 1:
-        response = client.models.generate_content(
-            model='gemini-2.0-flash-001', 
-            contents=messages,
-            config=types.GenerateContentConfig(
-                tools=[available_functions], system_instruction=system_prompt),
-        )
+        for step in range(20):
+            try:
+                response = client.models.generate_content(
+                    model='gemini-2.0-flash-001', 
+                    contents=messages,
+                    config=types.GenerateContentConfig(
+                        tools=[available_functions], system_instruction=system_prompt),
+                )
 
-        calls = getattr(response, "function_calls", [])
-        if calls:
-            for function_call_part in calls:
-                function_call_result = call_function(function_call_part, verbose = len(sys.argv) > 2 and sys.argv[2] == "--verbose")
+                for candidate in response.candidates:
+                    messages.append(candidate.content)
 
-                try:
-                    fr = function_call_result.parts[0].function_response
-                except (AttributeError, IndexError):
-                    raise RuntimeError("Function call returned no function_response")
+                if not getattr(response, "function_calls", []):
+                    if response.text:
+                        print(f'\nFinal response:\n{response.text}')
+                        return
 
-                if fr is None or getattr(fr, "response", None) is None:
-                    raise RuntimeError("Function call missing response payload")
-            
-                if len(sys.argv) > 2 and sys.argv[2] == "--verbose":
-                    print(fr.response["result"])
+                calls = getattr(response, "function_calls", [])
+                if calls:
+                    for function_call_part in calls:
+                        function_call_result = call_function(
+                            function_call_part,
+                            verbose = len(sys.argv) > 2 and sys.argv[2] == "--verbose"
+                        )
 
-        else:
-            print(response.text)
+                        messages.append(function_call_result)
+
+            except Exception as e:
+                return f'Error {str(e)}'
+
+        print("No final response after 20 interations")
 
     else:
         print("No prompt provided")
